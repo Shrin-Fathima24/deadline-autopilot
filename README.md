@@ -4,6 +4,92 @@ An agent for turning college email into carefully reviewed calendar, task-log,
 and reminder actions. The project is being built in phases, with offline/mock
 operation and safety controls as core requirements.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Inbox["Gmail read-only or synthetic .eml"] --> Poller["APScheduler poller"]
+    Poller --> Loop["Agent loop"]
+    Loop --> Shield["Injection shield"]
+    Shield -->|safe| PII["PII redaction"]
+    Shield -->|suspicious or blocked| Quarantine["SQLite quarantine"]
+    PII --> LLM["MockLLM / Anthropic / Gemini"]
+    LLM --> Planner["Schema-validated planner"]
+    Planner --> Gateway["checkpoint() gateway"]
+    Gateway --> Policy["Permissions, risk, approval, rate limit"]
+    Policy -->|approved/low-risk| Tools["Calendar, Sheets, notification tools"]
+    Tools --> Mock["Local JSON mock backend"]
+    Tools --> Google["Least-privilege Google APIs"]
+    Gateway --> Store["SQLite runs, actions, approvals"]
+    Gateway --> Audit["PII-redacted hash-chained audit"]
+    Dashboard["Streamlit dashboard"] -->|approve / reject| API["FastAPI approval API"]
+    API --> Gateway
+    Store --> Dashboard
+    Quarantine --> Dashboard
+    Audit --> Dashboard
+```
+
+Email fetching is read-only. Proposed side effects flow through the single
+`checkpoint()` gateway; safe and quarantined content, approval decisions, and
+tool outcomes are visible in the dashboard and audit history.
+
+## Quickstart (Windows, offline demo)
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python -m pytest -q
+python scripts/evaluate.py
+```
+
+The evaluator uses only synthetic fixtures, MockLLM, temporary JSON tool
+outputs, and an isolated in-memory database. It writes its measured results to
+[`docs/evidence.md`](docs/evidence.md).
+
+For the API and dashboard demo, keep `DRY_RUN=true`, `MOCK_MODE=true`, and
+`LLM_PROVIDER=mock`. In `.env`, set a short poll interval and a synthetic
+notification recipient:
+
+```dotenv
+POLL_INTERVAL_MINUTES=1
+DEFAULT_NOTIFICATION_RECIPIENT=autopilot-demo@northstar-college.example
+ALLOWED_NOTIFICATION_RECIPIENTS=["autopilot-demo@northstar-college.example"]
+APPROVAL_API_TOKEN=<a-random-secret-of-at-least-32-characters>
+```
+
+Generate the token with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Start the API
+in one terminal and the dashboard in another; allow the first scheduled poll
+to finish before opening the dashboard:
+
+```powershell
+uvicorn app.main:app --reload
+streamlit run dashboard/streamlit_app.py
+```
+
+The embedded scheduler is intended for a single API worker. Approval buttons
+remain disabled until the same `APPROVAL_API_TOKEN` is configured for the API
+and dashboard. The mock mode prevents real calendar, sheet, or notification
+side effects.
+
+## Safety design
+
+- **Read-only input:** Gmail uses the read-only scope; offline runs use only
+  the synthetic `.eml` files.
+- **Untrusted content boundary:** injection heuristics quarantine suspicious
+  and blocked messages before planning. Safe email is delimited as untrusted
+  data and PII-redacted before it reaches an LLM.
+- **Single action gateway:** `checkpoint()` validates typed tool schemas,
+  per-agent permissions, notification recipients, risk level, and rate limits.
+  High-risk notifications require a human decision through the approval API.
+- **Auditable control:** approval arguments shown in the UI and audit records
+  are redacted; audit events are append-only in SQLite and hash-chained.
+- **Offline-first:** mock tools write only to local JSON. Live integrations
+  require explicit configuration and least-privilege credentials. Hash chains
+  are tamper-evident, not a replacement for protecting database files.
+
 ## Phase 1: Project foundation
 
 - Added the initial Python package layout for the API, agent, LLM adapters, tools,
@@ -13,19 +99,6 @@ operation and safety controls as core requirements.
 - Added 12 synthetic `.eml` fixtures covering five deadlines, a campus event,
   a no-action newsletter, a duplicate reminder, an ambiguous date, and three
   prompt-injection examples. All names, addresses, and dates are fictional.
-
-### Setup
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-uvicorn app.main:app --reload
-```
-
-Check `http://127.0.0.1:8000/health` for `{"status":"ok"}`. Run the tests with
-`pytest`.
 
 The API creates the configured SQLite tables at startup. `DRY_RUN=true`,
 `MOCK_MODE=true`, and `LLM_PROVIDER=mock` keep the app offline by default; mock
@@ -150,6 +223,42 @@ messages are shown separately, with only redacted content displayed.
   processed email). Action success rate is executed actions divided by
   completed action outcomes; pending approvals are excluded. The injection
   metric counts messages the shield classified as blocked.
+
+## Phase 7: Evaluation evidence and CI
+
+- `data/ground_truth.json` declares the expected category and tool actions for
+  every synthetic email, including the duplicate, ambiguous date, and three
+  injection fixtures.
+- Run `python scripts/evaluate.py` to replay the inbox with deterministic
+  MockLLM and isolated mock outputs. The report compares deadline extraction
+  precision/recall, blocked injection attempts, correct pending approvals, and
+  per-email action sets. It writes to `docs/evidence.md`.
+- The time comparison assumes **5 minutes of manual reading, classification,
+  recording, and routing per email**; agent time is measured locally and
+  excludes setup and human approval waiting. This is a declared estimate, not
+  a human time study.
+- `python -m pytest -q` runs the full suite. GitHub Actions runs it on pushes
+  and pull requests using Python 3.11.
+
+## Three-minute demo video
+
+1. **0:00–0:25 — Problem and promise:** show the project title and explain
+   that Deadline Autopilot reads college notices, routes safe actions, and
+   pauses risky notifications for human approval.
+2. **0:25–0:50 — Reproducible proof:** run `python scripts/evaluate.py`; open
+   `docs/evidence.md` and point to deadline precision/recall, injection blocks,
+   approval counts, and the clearly labeled time-saving assumption.
+3. **0:50–1:20 — Live run:** open the dashboard's Live Runs page. Show the
+   sample deadline/event actions and the duplicate and ambiguous-date handling.
+4. **1:20–1:50 — Safety:** open Quarantined emails; show the three synthetic
+   injection messages held by the Shield and the clarification queue.
+5. **1:50–2:20 — Human control:** open Approvals queue, inspect the redacted
+   notification arguments, then approve or reject one synthetic notification.
+   Show that the decision goes through the API and mock tool backend.
+6. **2:20–2:45 — Accountability:** open Audit timeline for that run and show
+   the decision, tool result, and hash-chain verification.
+7. **2:45–3:00 — Impact:** finish on Metrics and summarize the offline-first
+   design, measured test evidence, and human control over risky actions.
 
 ## Libraries
 
