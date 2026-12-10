@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     llm_provider: str = "mock"
     mock_data_dir: str = "data/mock"
     agent_allowed_tools: dict[str, list[str]] = Field(default_factory=dict)
+    allowed_notification_recipients: list[str] = Field(default_factory=list)
     tool_rate_limit_count: int = Field(default=30, gt=0)
     tool_rate_limit_window_seconds: int = Field(default=60, gt=0)
     google_oauth_token_path: str = "secrets/google-token.json"

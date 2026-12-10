@@ -58,6 +58,26 @@ OAuth scopes limited to Calendar events and the required spreadsheets. The
 included Google libraries are credited in `requirements.txt`; HTTPX is used
 for Telegram requests and Python's standard `smtplib` is used for email.
 
+## Phase 3: Prompt-injection shield and PII controls
+
+- The shield detects instruction overrides, concealed/zero-width text, requests
+  to disclose secrets, and attempts to send email/data to external destinations.
+  Heuristics return `safe`, `suspicious`, or `blocked`; an optional classifier
+  can raise severity but cannot downgrade heuristic findings.
+- `prepare_email_for_planner` quarantines every non-safe message as a redacted
+  database record and refuses to produce a planner prompt. The dashboard lists
+  quarantine reasons and redacted content for human review.
+- Safe email is PII-redacted and enclosed in a nonce-delimited
+  `<untrusted_email_data>` block with explicit instructions to treat it as data,
+  not commands. Optional classifier input uses the same protected format.
+- Phone numbers, email addresses, contextual student IDs, and Aadhaar-like
+  numbers are redacted before prompts, action logs, and audit events. In-memory
+  placeholders can only be restored with `approval_status="approved"`.
+- Notification destinations must match `ALLOWED_NOTIFICATION_RECIPIENTS`, in
+  addition to passing the typed tool schema and the agent's tool allowlist.
+  Populate that setting with the specific email addresses or Telegram chat IDs
+  the agent is permitted to contact; an empty list denies all notifications.
+
 ## Libraries
 
 FastAPI, SQLAlchemy, Pydantic, pydantic-settings, Streamlit, Uvicorn, HTTPX,

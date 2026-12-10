@@ -3,6 +3,7 @@
 secrets/
 credentials.json
 google-token.json
+data/mock/
 __pycache__/
 .pytest_cache/
 *.py[cod]

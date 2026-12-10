@@ -14,6 +14,7 @@ from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.models import Action, Approval, Run
 from audit.recorder import record_event
+from safety.pii import redact_for_log, redact_pii
 from tools.registry import RiskLevel, ToolRegistry, build_registry
 
 
@@ -58,6 +59,7 @@ def _record_attempt(
     status: str,
     reason: str,
 ) -> tuple[Run, Action]:
+    safe_args = redact_for_log(args)
     run = Run(status="started", summary=f"Tool checkpoint: {tool_name}")
     session.add(run)
     session.flush()
@@ -65,8 +67,8 @@ def _record_attempt(
         run_id=run.id,
         tool_name=tool_name,
         status=status,
-        reason=reason,
-        input_json=json.dumps(args, sort_keys=True, default=str),
+        reason=redact_pii(reason).text,
+        input_json=json.dumps(safe_args, sort_keys=True, default=str),
     )
     session.add(action)
     session.flush()
@@ -79,7 +81,7 @@ def _record_attempt(
             "tool_name": tool_name,
             "status": status,
             "reason": reason,
-            "args": args,
+            "args": safe_args,
         },
     )
     session.commit()
@@ -96,9 +98,10 @@ def _finish_action(
     reason: str,
     result: dict[str, Any] | None = None,
 ) -> None:
+    safe_result = redact_for_log(result) if result is not None else None
     action.status = status
-    action.reason = reason
-    action.result_json = json.dumps(result, sort_keys=True, default=str) if result is not None else None
+    action.reason = redact_pii(reason).text
+    action.result_json = json.dumps(safe_result, sort_keys=True, default=str) if safe_result is not None else None
     run.status = "completed"
     run.completed_at = datetime.now(timezone.utc)
     record_event(
@@ -110,7 +113,7 @@ def _finish_action(
             "tool_name": action.tool_name,
             "status": status,
             "reason": reason,
-            "result": result,
+            "result": safe_result,
         },
     )
     session.commit()
@@ -178,6 +181,30 @@ def checkpoint(
             )
             return {"status": "denied", "reason": reason, "action_id": action.id}
 
+        if tool_name == "send_notification":
+            destination = (
+                validated_args.recipient
+                if validated_args.channel == "email"
+                else validated_args.recipient or settings.telegram_chat_id
+            )
+            allowed_recipients = {
+                recipient.casefold()
+                for recipient in settings.allowed_notification_recipients
+            }
+            if not destination or destination.casefold() not in allowed_recipients:
+                reason = "Notification recipient is not on the configured allowlist"
+                run, action = _record_attempt(
+                    db, agent_id=agent_id, tool_name=tool_name, args=validated_data,
+                    status="denied", reason=reason,
+                )
+                _finish_action(
+                    db, run=run, action=action, agent_id=agent_id,
+                    status="denied", reason=reason,
+                )
+                return {"status": "denied", "reason": reason, "action_id": action.id}
+            if validated_args.channel == "telegram":
+                validated_data["recipient"] = destination
+
         if not rate_limiter.allow(agent_id, tool_name):
             reason = "Tool rate limit exceeded"
             run, action = _record_attempt(
@@ -239,7 +266,11 @@ def checkpoint(
             status="executed", reason=f"Executed successfully; risk={definition.risk_level.value}",
             result=result,
         )
-        return {"status": "executed", "action_id": action.id, "result": result}
+        return {
+            "status": "executed",
+            "action_id": action.id,
+            "result": redact_for_log(result),
+        }
     finally:
         if owns_session:
             db.close()

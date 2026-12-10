@@ -139,7 +139,7 @@ class GoogleToolBackend:
             response = httpx.post(
                 f"https://api.telegram.org/bot{self.settings.telegram_bot_token}/sendMessage",
                 json={
-                    "chat_id": self.settings.telegram_chat_id,
+                    "chat_id": notification.recipient or self.settings.telegram_chat_id,
                     "text": notification.message,
                 },
                 timeout=15,

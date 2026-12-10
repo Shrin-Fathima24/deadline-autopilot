@@ -27,13 +27,14 @@ def db_session():
     engine.dispose()
 
 
-def _settings(tmp_path, allowed_tools):
+def _settings(tmp_path, allowed_tools, allowed_recipients=None):
     return Settings(
         database_url="sqlite://",
         dry_run=True,
         mock_mode=True,
         mock_data_dir=str(tmp_path),
         agent_allowed_tools=allowed_tools,
+        allowed_notification_recipients=allowed_recipients or [],
     )
 
 
@@ -114,7 +115,11 @@ def test_disallowed_tool_is_denied_and_never_executed(db_session, tmp_path):
 
 
 def test_high_risk_tool_creates_pending_approval_without_execution(db_session, tmp_path):
-    settings = _settings(tmp_path, {"email_processor": ["send_notification"]})
+    settings = _settings(
+        tmp_path,
+        {"email_processor": ["send_notification"]},
+        ["student@example.test"],
+    )
 
     result = checkpoint(
         "email_processor",
@@ -135,6 +140,25 @@ def test_high_risk_tool_creates_pending_approval_without_execution(db_session, t
     assert action is not None
     assert action.status == "needs_approval"
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_notification_recipient_not_on_allowlist_is_denied(db_session, tmp_path):
+    settings = _settings(tmp_path, {"email_processor": ["send_notification"]})
+
+    result = checkpoint(
+        "email_processor",
+        "send_notification",
+        {"channel": "email", "recipient": "outside@example.test", "message": "Deadline tomorrow"},
+        session=db_session,
+        settings=settings,
+        registry=build_registry(settings),
+        rate_limiter=RateLimiter(),
+    )
+
+    assert result["status"] == "denied"
+    assert "recipient" in result["reason"].lower()
+    assert db_session.scalar(select(Action).where(Action.status == "denied")) is not None
+    assert db_session.scalar(select(Approval)) is None
 
 
 def test_invalid_tool_arguments_are_logged_and_rejected(db_session, tmp_path):
