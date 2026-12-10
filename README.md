@@ -78,6 +78,38 @@ for Telegram requests and Python's standard `smtplib` is used for email.
   Populate that setting with the specific email addresses or Telegram chat IDs
   the agent is permitted to contact; an empty list denies all notifications.
 
+## Phase 4: Deterministic email agent loop
+
+- `run_agent()` fetches from the `.eml` fixture reader in mock/dry-run mode or
+  from Gmail using the read-only `gmail.readonly` OAuth scope. It screens each
+  message before LLM processing, redacts PII, and gives the model only a
+  randomized, untrusted-data-delimited prompt.
+- The LLM contract validates classification, title, timezone-aware date,
+  course, priority, confidence, and proposed tool calls. Each proposal's
+  arguments are validated against the registered Pydantic schema and
+  notification recipients are checked against the allowlist before any call.
+  All calls, with their short planner rationale, pass through `checkpoint()`.
+- Email IDs are SHA-256 keyed in SQLite to prevent reprocessing, and duplicate
+  extracted notices are also deduplicated by category/title/date/course. Emails
+  with ambiguous numeric dates are forced into clarification even if the LLM
+  guesses; ambiguous dates or confidence below `LLM_CONFIDENCE_THRESHOLD` enter
+  the dashboard review queue without tool calls.
+- Invalid LLM JSON/schema output is retried up to `LLM_JSON_RETRY_ATTEMPTS`.
+  Tool execution errors retry with exponential backoff; exhausted or terminal
+  failures are recorded in the dead-letter table and audit log.
+- `MockLLM` and the sample `.eml` reader work offline and deterministically.
+  Configure `EMAIL_TIMEZONE` to the college's timezone; the default is
+  `America/New_York`. For live Gmail, authorize only the read-only Gmail scope.
+
+Run the mock loop manually:
+
+```powershell
+python -c "from agent.loop import run_agent; print(run_agent())"
+```
+
+In the dashboard, pending ambiguous/low-confidence notices and quarantined
+messages are shown separately, with only redacted content displayed.
+
 ## Libraries
 
 FastAPI, SQLAlchemy, Pydantic, pydantic-settings, Streamlit, Uvicorn, HTTPX,

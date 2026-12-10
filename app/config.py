@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     mock_data_dir: str = "data/mock"
     agent_allowed_tools: dict[str, list[str]] = Field(default_factory=dict)
     allowed_notification_recipients: list[str] = Field(default_factory=list)
+    default_notification_recipient: str | None = None
+    spreadsheet_id: str = ""
+    sample_email_dir: str = "data/sample_emails"
+    gmail_query: str = "newer_than:30d"
+    email_timezone: str = "America/New_York"
+    agent_retry_attempts: int = Field(default=3, gt=0)
+    agent_retry_backoff_seconds: float = Field(default=0.5, ge=0)
+    llm_json_retry_attempts: int = Field(default=2, gt=0)
+    llm_confidence_threshold: float = Field(default=0.65, ge=0, le=1)
     tool_rate_limit_count: int = Field(default=30, gt=0)
     tool_rate_limit_window_seconds: int = Field(default=60, gt=0)
     google_oauth_token_path: str = "secrets/google-token.json"

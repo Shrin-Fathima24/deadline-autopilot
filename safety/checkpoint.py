@@ -124,6 +124,7 @@ def checkpoint(
     tool_name: str,
     args: dict[str, Any],
     *,
+    reasoning: str | None = None,
     session: Session | None = None,
     settings: Settings | None = None,
     registry: ToolRegistry | None = None,
@@ -138,6 +139,7 @@ def checkpoint(
     rate_limiter = rate_limiter or _default_rate_limiter
     owns_session = session is None
     db = session or SessionLocal()
+    plan_reason = f"Planner rationale: {reasoning.strip()}" if reasoning and reasoning.strip() else None
     try:
         definition = registry.get(tool_name)
         if definition is None:
@@ -219,6 +221,8 @@ def checkpoint(
 
         if definition.risk_level == RiskLevel.HIGH:
             reason = "High-risk tool requires human approval"
+            if plan_reason:
+                reason = f"{plan_reason}; {reason}"
             run, action = _record_attempt(
                 db, agent_id=agent_id, tool_name=tool_name, args=validated_data,
                 status="needs_approval", reason=reason,
@@ -248,7 +252,10 @@ def checkpoint(
 
         run, action = _record_attempt(
             db, agent_id=agent_id, tool_name=tool_name, args=validated_data,
-            status="executing", reason=f"Authorized; risk={definition.risk_level.value}",
+            status="executing",
+            reason="; ".join(
+                item for item in (plan_reason, f"Authorized; risk={definition.risk_level.value}") if item
+            ),
         )
         try:
             result = definition.implementation(validated_args)
@@ -263,7 +270,10 @@ def checkpoint(
 
         _finish_action(
             db, run=run, action=action, agent_id=agent_id,
-            status="executed", reason=f"Executed successfully; risk={definition.risk_level.value}",
+            status="executed",
+            reason="; ".join(
+                item for item in (plan_reason, f"Executed successfully; risk={definition.risk_level.value}") if item
+            ),
             result=result,
         )
         return {
