@@ -23,15 +23,22 @@ from safety.approvals import (
     decide_approval,
     list_pending_approvals,
 )
+from app.scheduler import create_inbox_scheduler
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Initialize database tables when the application starts."""
+    """Initialize storage and run the configured inbox poller for this process."""
     Base.metadata.create_all(bind=engine)
     ensure_approval_payload_integrity(engine)
     ensure_audit_immutability(engine)
-    yield
+    scheduler = create_inbox_scheduler(get_settings())
+    scheduler.start()
+    app.state.inbox_scheduler = scheduler
+    try:
+        yield
+    finally:
+        scheduler.shutdown(wait=True)
 
 
 app = FastAPI(title=get_settings().app_name, lifespan=lifespan)

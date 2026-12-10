@@ -28,9 +28,8 @@ Check `http://127.0.0.1:8000/health` for `{"status":"ok"}`. Run the tests with
 `pytest`.
 
 The API creates the configured SQLite tables at startup. `DRY_RUN=true`,
-`MOCK_MODE=true`, and `LLM_PROVIDER=mock` are safe defaults; later phases will
-implement the mock tools and enforce the single safety gateway before any
-external action.
+`MOCK_MODE=true`, and `LLM_PROVIDER=mock` keep the app offline by default; mock
+tools and the single safety gateway are implemented for external actions.
 
 ## Phase 2: Tool registry and safety checkpoint
 
@@ -133,9 +132,28 @@ messages are shown separately, with only redacted content displayed.
 - Replay a run with `python scripts/replay_run.py <run_id>`. The timeline shows
   redacted arguments and decisions and verifies the event chain.
 
+## Phase 6: Scheduled polling and dashboard
+
+- The FastAPI lifespan starts an APScheduler inbox job every
+  `POLL_INTERVAL_MINUTES` (default 15); the first poll happens after that
+  interval. The job allows only one active poll at a time and coalesces missed
+  runs. Run the API as a single worker because each API process owns a scheduler.
+- Keep the API running, then launch the dashboard in another terminal with
+  `streamlit run dashboard/streamlit_app.py`. Its pages show Live Runs,
+  Approvals queue, Quarantined emails (including clarification items), Audit
+  timeline, and Metrics. Approval buttons send decisions to the FastAPI
+  approval endpoints using `API_BASE_URL` and `APPROVAL_API_TOKEN`; configure
+  the same token for the API and dashboard. Without a token, decisions are
+  disabled.
+- Metrics are all-time database counts. Estimated time saved is explicitly a
+  heuristic (`MINUTES_SAVED_PER_EMAIL`, default 5 minutes per terminally
+  processed email). Action success rate is executed actions divided by
+  completed action outcomes; pending approvals are excluded. The injection
+  metric counts messages the shield classified as blocked.
+
 ## Libraries
 
 FastAPI, SQLAlchemy, Pydantic, pydantic-settings, Streamlit, Uvicorn, HTTPX,
-Google API Python Client, Google Auth, Google Auth HTTPX/httplib2 adapter, and
-pytest are listed in `requirements.txt`. Their respective licenses and notices
+Google API Python Client, Google Auth, Google Auth HTTPX/httplib2 adapter,
+APScheduler, and pytest are listed in `requirements.txt`. Their respective licenses and notices
 remain with the upstream projects.
