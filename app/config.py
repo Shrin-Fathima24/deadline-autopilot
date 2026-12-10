@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     llm_confidence_threshold: float = Field(default=0.65, ge=0, le=1)
     tool_rate_limit_count: int = Field(default=30, gt=0)
     tool_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    google_oauth_client_secrets_path: str = "secrets/client_secret.json"
     google_oauth_token_path: str = "secrets/google-token.json"
     google_calendar_id: str = "primary"
     google_allowed_spreadsheet_ids: list[str] = Field(default_factory=list)

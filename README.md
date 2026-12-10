@@ -125,8 +125,9 @@ tools and the single safety gateway are implemented for external actions.
 The default `.env.example` explicitly allowlists the `email_processor` agent.
 Change that list to grant only the tools each agent needs. To use live Google
 Calendar/Sheets or notifications, set `MOCK_MODE=false` and `DRY_RUN=false`,
-provide an OAuth token file and destination configuration, and keep the granted
-OAuth scopes limited to Calendar events and the required spreadsheets. The
+provide an OAuth token, spreadsheet ID allowlists, and destination
+configuration. The Phase 8 OAuth flow requests Gmail readonly, Calendar events,
+and Sheets scopes; keep the application-level sheet allowlist narrow. The
 included Google libraries are credited in `requirements.txt`; HTTPX is used
 for Telegram requests and Python's standard `smtplib` is used for email.
 
@@ -171,7 +172,8 @@ for Telegram requests and Python's standard `smtplib` is used for email.
   failures are recorded in the dead-letter table and audit log.
 - `MockLLM` and the sample `.eml` reader work offline and deterministically.
   Configure `EMAIL_TIMEZONE` to the college's timezone; the default is
-  `America/New_York`. For live Gmail, authorize only the read-only Gmail scope.
+  `America/New_York`. For all live Google integrations, follow the combined
+  least-scope OAuth setup in Phase 8.
 
 Run the mock loop manually:
 
@@ -240,6 +242,68 @@ messages are shown separately, with only redacted content displayed.
 - `python -m pytest -q` runs the full suite. GitHub Actions runs it on pushes
   and pull requests using Python 3.11.
 
+## Phase 8: Real Google OAuth (opt-in)
+
+Mock mode remains the default. Live Google access is opt-in: the reader and
+tool backends use a local installed-app OAuth flow, and will not silently
+switch to mock mode if live credentials or permissions are invalid.
+
+### Configure Google Cloud
+
+1. In Google Cloud Console, select or create a project and enable the **Gmail
+   API**, **Google Calendar API**, and **Google Sheets API**.
+2. Configure the OAuth consent screen. Add the three requested scopes:
+   - `https://www.googleapis.com/auth/gmail.readonly` — read inbox messages;
+     no Gmail labels or message state are changed.
+   - `https://www.googleapis.com/auth/calendar.events` — create calendar events.
+   - `https://www.googleapis.com/auth/spreadsheets` — append sheet rows.
+3. For an external app in testing, add the Google account you will use as a
+   test user. These Google Workspace scopes are sensitive; Google may require
+   OAuth app verification before broad external distribution.
+4. Create an OAuth client ID for a **Desktop app** and download its JSON file.
+   Save it as `secrets/client_secret.json`. The `secrets/` directory is
+   git-ignored; never commit this file or the generated refresh token.
+5. From the project root, run:
+
+   ```powershell
+   python scripts/authenticate_google.py
+   ```
+
+   A local browser window opens for consent. The script requests offline access
+   to preserve a refresh token and writes it atomically to
+   `secrets/google-token.json`, applying restrictive POSIX permissions where
+   supported. Protect the file with your operating-system account permissions.
+   To use different paths, set `GOOGLE_OAUTH_CLIENT_SECRETS_PATH` and
+   `GOOGLE_OAUTH_TOKEN_PATH` or pass `--client-secrets` / `--token-path`.
+   Re-run authorization after changing requested scopes. The application
+   validates that the stored grant includes each scope a client requests.
+
+### Enable live integrations
+
+Only after you have reviewed the permissions and want real side effects, set
+these values in `.env`:
+
+```dotenv
+MOCK_MODE=false
+DRY_RUN=false
+SPREADSHEET_ID=your-sheet-id
+GOOGLE_ALLOWED_SPREADSHEET_IDS=["your-sheet-id"]
+GOOGLE_PROCESSED_SHEET_ID=your-sheet-id
+GOOGLE_PROCESSED_SHEET_RANGE=Processed!A:C
+GOOGLE_CALENDAR_ID=primary
+```
+
+The configured output sheet and processed-email sheet must both be in
+`GOOGLE_ALLOWED_SPREADSHEET_IDS`. The app enforces this ID allowlist before
+sheet writes; it is an application control, not a narrower OAuth grant—the
+Sheets OAuth scope itself can access the user's spreadsheets. Calendar and
+notification actions continue through `checkpoint()` and high-risk
+notifications still require approval. Gmail remains read-only.
+
+To return to the offline fallback, set `MOCK_MODE=true` (or `DRY_RUN=true`).
+When either is enabled, sample emails and local JSON mock backends are used and
+no Google OAuth token is needed.
+
 ## Three-minute demo video
 
 1. **0:00–0:25 — Problem and promise:** show the project title and explain
@@ -263,6 +327,6 @@ messages are shown separately, with only redacted content displayed.
 ## Libraries
 
 FastAPI, SQLAlchemy, Pydantic, pydantic-settings, Streamlit, Uvicorn, HTTPX,
-Google API Python Client, Google Auth, Google Auth HTTPX/httplib2 adapter,
-APScheduler, and pytest are listed in `requirements.txt`. Their respective licenses and notices
-remain with the upstream projects.
+Google API Python Client, Google Auth, Google Auth OAuthlib, Google Auth
+HTTPX/httplib2 adapter, APScheduler, and pytest are listed in `requirements.txt`.
+Their respective licenses and notices remain with the upstream projects.

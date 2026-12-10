@@ -14,6 +14,11 @@ import httpx
 from pydantic import BaseModel
 
 from app.config import Settings
+from tools.google_auth import (
+    CALENDAR_EVENTS_SCOPE,
+    SHEETS_SCOPE as GOOGLE_SHEETS_SCOPE,
+    load_google_credentials,
+)
 from tools.schemas import (
     AppendSheetRowArgs,
     CalendarEventArgs,
@@ -80,20 +85,19 @@ class GoogleToolBackend:
     Google Sheet instead of modifying Gmail labels or message state.
     """
 
-    CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events"
-    SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
+    CALENDAR_SCOPE = CALENDAR_EVENTS_SCOPE
+    SHEETS_SCOPE = GOOGLE_SHEETS_SCOPE
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
     def _google_service(self, service_name: str, version: str, scope: str):
-        from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 
-        token_path = Path(self.settings.google_oauth_token_path)
-        if not token_path.is_file():
-            raise FileNotFoundError(f"Google OAuth token file not found: {token_path}")
-        credentials = Credentials.from_authorized_user_file(str(token_path), scopes=[scope])
+        credentials = load_google_credentials(
+            self.settings.google_oauth_token_path,
+            [scope],
+        )
         return build(service_name, version, credentials=credentials, cache_discovery=False)
 
     def create_calendar_event(self, args: BaseModel) -> dict[str, object]:

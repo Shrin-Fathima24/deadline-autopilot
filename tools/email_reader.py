@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.config import Settings, get_settings
+from tools.google_auth import GMAIL_READONLY_SCOPE, load_google_credentials
 
 
 @dataclass(frozen=True)
@@ -68,19 +69,18 @@ class MockEmailReader:
 class GoogleEmailReader:
     """Fetch message bodies through Gmail's read-only API scope."""
 
-    SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+    SCOPE = GMAIL_READONLY_SCOPE
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
     def fetch_new_emails(self) -> list[EmailEnvelope]:
-        from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 
-        token_path = Path(self.settings.google_oauth_token_path)
-        if not token_path.is_file():
-            raise FileNotFoundError(f"Google OAuth token file not found: {token_path}")
-        credentials = Credentials.from_authorized_user_file(str(token_path), scopes=[self.SCOPE])
+        credentials = load_google_credentials(
+            self.settings.google_oauth_token_path,
+            [self.SCOPE],
+        )
         service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
         listed = []
         page_token = None
