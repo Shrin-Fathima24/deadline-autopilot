@@ -1,1 +1,5 @@
-"""Notification tool schema and implementation (implemented in a later phase)."""
+"""Public schema export for notifications."""
+
+from tools.schemas import NotificationArgs
+
+__all__ = ["NotificationArgs"]

@@ -1,1 +1,1 @@
-"""Human approval workflow (implemented in a later phase)."""
+"""Approval records are created by checkpoint for high-risk actions."""

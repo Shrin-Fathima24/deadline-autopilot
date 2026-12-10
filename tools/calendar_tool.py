@@ -1,1 +1,5 @@
-"""Calendar tool schema and implementation (implemented in a later phase)."""
+"""Public schema export for calendar event creation."""
+
+from tools.schemas import CalendarEventArgs
+
+__all__ = ["CalendarEventArgs"]

@@ -32,8 +32,35 @@ The API creates the configured SQLite tables at startup. `DRY_RUN=true`,
 implement the mock tools and enforce the single safety gateway before any
 external action.
 
+## Phase 2: Tool registry and safety checkpoint
+
+- Registered `create_calendar_event`, `append_sheet_row`, `send_notification`,
+  and `mark_email_processed` with strict Pydantic input schemas and risk levels.
+- All registered tool execution goes through `safety.checkpoint.checkpoint`.
+  The gateway validates input, enforces the per-agent `AGENT_ALLOWED_TOOLS`
+  allowlist, applies per-agent/per-tool sliding-window rate limits, records
+  attempts and outcomes in `Action` and `AuditEvent`, and queues high-risk
+  notifications as pending `Approval` records without sending them.
+- Mock mode (and dry-run mode) appends records to JSON files in
+  `MOCK_DATA_DIR`. Live mode uses Google Calendar and Sheets APIs; notifications
+  use Telegram or SMTP. Live Google credentials and notification settings are
+  read from environment configuration. Live spreadsheet writes are restricted to
+  IDs in `GOOGLE_ALLOWED_SPREADSHEET_IDS`.
+- Gmail remains read-only. Marking a message processed records its ID in the
+  local mock JSON ledger or appends a row to the configured processed-email
+  Google Sheet; it does not change Gmail labels or message state.
+
+The default `.env.example` explicitly allowlists the `email_processor` agent.
+Change that list to grant only the tools each agent needs. To use live Google
+Calendar/Sheets or notifications, set `MOCK_MODE=false` and `DRY_RUN=false`,
+provide an OAuth token file and destination configuration, and keep the granted
+OAuth scopes limited to Calendar events and the required spreadsheets. The
+included Google libraries are credited in `requirements.txt`; HTTPX is used
+for Telegram requests and Python's standard `smtplib` is used for email.
+
 ## Libraries
 
 FastAPI, SQLAlchemy, Pydantic, pydantic-settings, Streamlit, Uvicorn, HTTPX,
-and pytest are listed in `requirements.txt`. Their respective licenses and
-notices remain with the upstream projects.
+Google API Python Client, Google Auth, Google Auth HTTPX/httplib2 adapter, and
+pytest are listed in `requirements.txt`. Their respective licenses and notices
+remain with the upstream projects.

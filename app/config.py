@@ -21,6 +21,22 @@ class Settings(BaseSettings):
     dry_run: bool = True
     mock_mode: bool = True
     llm_provider: str = "mock"
+    mock_data_dir: str = "data/mock"
+    agent_allowed_tools: dict[str, list[str]] = Field(default_factory=dict)
+    tool_rate_limit_count: int = Field(default=30, gt=0)
+    tool_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    google_oauth_token_path: str = "secrets/google-token.json"
+    google_calendar_id: str = "primary"
+    google_allowed_spreadsheet_ids: list[str] = Field(default_factory=list)
+    google_processed_sheet_id: str = ""
+    google_processed_sheet_range: str = "Processed!A:C"
+    telegram_bot_token: str | None = Field(default=None, repr=False)
+    telegram_chat_id: str | None = Field(default=None, repr=False)
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = Field(default=None, repr=False)
+    notification_from_email: str | None = None
     anthropic_api_key: str | None = Field(default=None, repr=False)
     gemini_api_key: str | None = Field(default=None, repr=False)
 

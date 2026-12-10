@@ -1,5 +1,8 @@
 .env
 .venv/
+secrets/
+credentials.json
+google-token.json
 __pycache__/
 .pytest_cache/
 *.py[cod]

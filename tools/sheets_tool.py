@@ -1,1 +1,5 @@
-"""Sheets tool schema and implementation (implemented in a later phase)."""
+"""Public schema exports for spreadsheet tools."""
+
+from tools.schemas import AppendSheetRowArgs, MarkEmailProcessedArgs
+
+__all__ = ["AppendSheetRowArgs", "MarkEmailProcessedArgs"]
