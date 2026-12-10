@@ -32,6 +32,7 @@ def prepare_email_for_planner(
     subject: str = "",
     session: Session | None = None,
     classifier: Classifier | None = None,
+    run_id: int | None = None,
 ) -> PreparedEmail:
     """Quarantine non-safe email and prepare only redacted, untrusted data for an LLM."""
     scan_text = f"Subject: {subject}\n\n{email_text}" if subject else email_text
@@ -43,6 +44,7 @@ def prepare_email_for_planner(
             email_text=email_text,
             result=result,
             session=session,
+            run_id=run_id,
         )
         raise QuarantinedEmailError(result, record.id)
 

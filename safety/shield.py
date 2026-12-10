@@ -152,6 +152,7 @@ def quarantine_email(
     result: ShieldResult,
     subject: str = "",
     session: Session | None = None,
+    run_id: int | None = None,
 ) -> QuarantinedEmail:
     """Persist only redacted non-safe email content and emit a quarantine audit event."""
     if result.status == "safe":
@@ -181,6 +182,10 @@ def quarantine_email(
                 "status": result.status,
                 "reasons": safe_reasons,
             },
+            run_id=run_id,
+            step="email_quarantined",
+            decision=result.status,
+            reasoning="; ".join(safe_reasons),
         )
         db.commit()
         return record

@@ -110,6 +110,29 @@ python -c "from agent.loop import run_agent; print(run_agent())"
 In the dashboard, pending ambiguous/low-confidence notices and quarantined
 messages are shown separately, with only redacted content displayed.
 
+## Phase 5: Human approvals and tamper-evident audit
+
+- High-risk proposals create a pending `Approval` and a private execution
+  payload. The action and approval remain tied to the originating run; the
+  agent continues the rest of the run and marks it `awaiting_approval` when it
+  finishes with unresolved decisions.
+- `GET /approvals/pending` lists redacted action arguments. `POST
+  /approvals/{id}/approve` executes the approved payload through
+  `checkpoint()`; `POST /approvals/{id}/reject` records the rejection without
+  executing the tool. A configured `APPROVAL_API_TOKEN` is required in the
+  `X-Approval-Token` header for all approval endpoints. Keep this secret and
+  serve the API over HTTPS.
+- Pending execution arguments are stored separately from redacted action and
+  audit records so an approved action can be reproduced. They are never
+  returned by the pending-approval endpoint, and the payload is removed after
+  rejection or successful execution.
+- `audit/recorder.py` writes structured run/step/tool/args/decision/reasoning/
+  result data with PII redaction and a SHA-256 chain. SQLite triggers prevent
+  updating or deleting audit rows. The chain is tamper-evident, not a substitute
+  for protecting the database file and backups.
+- Replay a run with `python scripts/replay_run.py <run_id>`. The timeline shows
+  redacted arguments and decisions and verifies the event chain.
+
 ## Libraries
 
 FastAPI, SQLAlchemy, Pydantic, pydantic-settings, Streamlit, Uvicorn, HTTPX,

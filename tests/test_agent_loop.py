@@ -11,6 +11,7 @@ from agent.loop import run_agent
 from app.config import Settings
 from app.db import Base
 from app.models import Action, AuditEvent, DeadLetter, EmailProcessing, ReviewItem
+from app.models import Run
 from llm.mock_llm import MockLLM
 from tools.email_reader import EmailEnvelope, MockEmailReader
 from tools.registry import ToolDefinition, ToolRegistry, build_registry
@@ -370,6 +371,10 @@ def test_notification_proposal_checks_recipient_allowlist(db_session, tmp_path):
     )
     assert notification_action is not None
     assert notification_action.status == "needs_approval"
+    assert db_session.scalar(select(Run)).status == "awaiting_approval"
+    assert db_session.scalar(
+        select(Action).where(Action.tool_name == "create_calendar_event")
+    ).status == "executed"
 
 
 def test_llm_notification_recipient_outside_allowlist_is_rejected(db_session, tmp_path):

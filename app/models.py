@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DDL, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, event
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -57,6 +57,17 @@ class Approval(Base):
     action: Mapped[Action] = relationship(back_populates="approvals")
 
 
+class ApprovalPayload(Base):
+    """Private, non-audit copy of validated arguments needed to execute an approval."""
+
+    __tablename__ = "approval_payloads"
+
+    approval_id: Mapped[int] = mapped_column(ForeignKey("approvals.id"), primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    args_json: Mapped[str] = mapped_column(Text, nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class AuditEvent(Base):
     """Append-only event metadata describing system and tool activity."""
 
@@ -67,6 +78,26 @@ class AuditEvent(Base):
     actor: Mapped[str] = mapped_column(String(100), default="system", nullable=False)
     details_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+event.listen(
+    AuditEvent.__table__,
+    "after_create",
+    DDL(
+        "CREATE TRIGGER IF NOT EXISTS audit_events_no_update "
+        "BEFORE UPDATE ON audit_events BEGIN "
+        "SELECT RAISE(ABORT, 'audit events are append-only'); END"
+    ).execute_if(dialect="sqlite"),
+)
+event.listen(
+    AuditEvent.__table__,
+    "after_create",
+    DDL(
+        "CREATE TRIGGER IF NOT EXISTS audit_events_no_delete "
+        "BEFORE DELETE ON audit_events BEGIN "
+        "SELECT RAISE(ABORT, 'audit events are append-only'); END"
+    ).execute_if(dialect="sqlite"),
+)
 
 
 class QuarantinedEmail(Base):

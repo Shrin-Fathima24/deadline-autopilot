@@ -9,15 +9,15 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent.planner import QuarantinedEmailError, prepare_email_for_planner
 from agent.schemas import EmailPlan
 from app.config import Settings, get_settings
-from app.db import Base, SessionLocal
-from app.models import DeadLetter, EmailProcessing, ReviewItem, Run
+from app.db import Base, SessionLocal, ensure_audit_immutability
+from app.models import Action, Approval, DeadLetter, EmailProcessing, ReviewItem, Run
 from audit.recorder import record_event
 from llm.base import LLMAdapter
 from llm.mock_llm import MockLLM
@@ -184,6 +184,7 @@ def _record_dead_letter(
     operation: str,
     attempts: int,
     error: Exception,
+    run_id: int | None = None,
 ) -> None:
     safe_message = redact_pii(str(error)[:1000]).text
     record = DeadLetter(
@@ -206,6 +207,10 @@ def _record_dead_letter(
             "error_type": type(error).__name__,
             "error_message": safe_message,
         },
+        run_id=run_id,
+        step="dead_letter",
+        decision="dead_letter",
+        reasoning=safe_message,
     )
     session.commit()
 
@@ -217,6 +222,7 @@ def _route_for_review(
     email: EmailEnvelope,
     plan: EmailPlan,
     confidence_threshold: float,
+    run_id: int | None = None,
 ) -> str:
     if plan.category == "irrelevant" and plan.confidence >= confidence_threshold:
         return "completed"
@@ -259,6 +265,10 @@ def _route_for_review(
             "confidence": plan.confidence,
             "reason": reason,
         },
+        run_id=run_id,
+        step="human_review",
+        decision="pending",
+        reasoning=reason,
     )
     session.commit()
     return status
@@ -289,6 +299,7 @@ def _process_email(
     registry: ToolRegistry,
     rate_limiter: RateLimiter,
     sleeper: Callable[[float], None],
+    run_id: int,
 ) -> dict[str, int | bool]:
     key = _email_key(email)
     processing = _claim_email(session, email, key)
@@ -301,6 +312,7 @@ def _process_email(
             message_id=key,
             subject=email.subject,
             session=session,
+            run_id=run_id,
         )
     except QuarantinedEmailError:
         processing.status = "quarantined"
@@ -325,6 +337,7 @@ def _process_email(
             operation="llm_json",
             attempts=settings.llm_json_retry_attempts,
             error=exc,
+            run_id=run_id,
         )
         return {"duplicate": False, "quarantined": False, "clarification": False,
                 "processed": False, "executed": 0, "approvals": 0, "failed": 1, "dead": 1}
@@ -357,6 +370,9 @@ def _process_email(
                     "category": plan.category,
                     "date": plan.date.isoformat() if plan.date else None,
                 },
+                run_id=run_id,
+                step="duplicate_notice",
+                decision="duplicate",
             )
             session.commit()
             return {"duplicate": True, "quarantined": False, "clarification": False,
@@ -376,6 +392,10 @@ def _process_email(
             "confidence": plan.confidence,
             "llm_attempts": llm_attempts,
         },
+        run_id=run_id,
+        step="classification",
+        decision=plan.category,
+        reasoning=f"Confidence {plan.confidence:.2f}; extracted {plan.title}",
     )
     try:
         session.commit()
@@ -403,6 +423,9 @@ def _process_email(
                         "category": plan.category,
                         "date": plan.date.isoformat() if plan.date else None,
                     },
+                    run_id=run_id,
+                    step="duplicate_notice",
+                    decision="duplicate",
                 )
                 session.commit()
                 return {"duplicate": True, "quarantined": False, "clarification": False,
@@ -415,6 +438,7 @@ def _process_email(
         email=email,
         plan=plan,
         confidence_threshold=settings.llm_confidence_threshold,
+        run_id=run_id,
     )
     if routed_status == "needs_clarification":
         return {"duplicate": False, "quarantined": False, "clarification": True,
@@ -433,6 +457,7 @@ def _process_email(
                     proposal.tool_name,
                     proposal.args,
                     reasoning=proposal.reasoning,
+                    run_id=run_id,
                     session=session,
                     settings=settings,
                     registry=registry,
@@ -456,6 +481,7 @@ def _process_email(
                 operation=proposal.tool_name,
                 attempts=attempt if isinstance(last_error, Exception) else settings.agent_retry_attempts,
                 error=last_error,
+                run_id=run_id,
             )
             return {"duplicate": False, "quarantined": False, "clarification": False,
                     "processed": False, "executed": executed, "approvals": approvals,
@@ -512,6 +538,7 @@ def run_agent(
     owns_session = session is None
     db = session or SessionLocal()
     Base.metadata.create_all(bind=db.get_bind())
+    ensure_audit_immutability(db.get_bind())
     run = Run(status="started", summary="Email processing run")
     db.add(run)
     db.commit()
@@ -528,6 +555,7 @@ def run_agent(
                 registry=registry,
                 rate_limiter=rate_limiter,
                 sleeper=sleeper,
+                run_id=run.id,
             )
             summary.duplicates += int(counts["duplicate"])
             summary.quarantined += int(counts["quarantined"])
@@ -537,14 +565,23 @@ def run_agent(
             summary.approvals_requested += int(counts["approvals"])
             summary.failed += int(counts["failed"])
             summary.dead_lettered += int(counts["dead"])
-        run.status = "completed"
+        pending_approvals = db.scalar(
+            select(func.count())
+            .select_from(Approval)
+            .join(Action, Approval.action_id == Action.id)
+            .where(Action.run_id == run.id, Approval.status == "pending")
+        )
+        run.status = "awaiting_approval" if pending_approvals else "completed"
         run.completed_at = datetime.now(timezone.utc)
         run.summary = json.dumps(asdict(summary), sort_keys=True)
         record_event(
             db,
-            event_type="agent.run_completed",
+            event_type="agent.run_waiting_approval" if pending_approvals else "agent.run_completed",
             actor="agent",
             details=asdict(summary),
+            run_id=run.id,
+            step="run_complete",
+            decision=run.status,
         )
         db.commit()
         return summary
@@ -558,6 +595,10 @@ def run_agent(
             event_type="agent.run_failed",
             actor="agent",
             details={"run_id": run.id, "error_type": type(exc).__name__},
+            run_id=run.id,
+            step="run_failed",
+            decision="failed",
+            reasoning=type(exc).__name__,
         )
         db.commit()
         raise

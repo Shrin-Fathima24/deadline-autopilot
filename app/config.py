@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     agent_allowed_tools: dict[str, list[str]] = Field(default_factory=dict)
     allowed_notification_recipients: list[str] = Field(default_factory=list)
     default_notification_recipient: str | None = None
+    approval_api_token: str | None = Field(default=None, repr=False, min_length=32)
     spreadsheet_id: str = ""
     sample_email_dir: str = "data/sample_emails"
     gmail_query: str = "newer_than:30d"
