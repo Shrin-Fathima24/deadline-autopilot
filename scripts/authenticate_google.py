@@ -9,7 +9,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.config import get_settings
-from tools.google_auth import GOOGLE_SCOPES, authenticate_google
+from tools.google_auth import (
+    CALENDAR_EVENTS_SCOPE,
+    GMAIL_READONLY_SCOPE,
+    GOOGLE_SCOPES,
+    SHEETS_SCOPE,
+    authenticate_google,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,11 +34,31 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(settings.google_oauth_token_path),
         help="Path for the local authorized-user token",
     )
+    parser.add_argument(
+        "--scope",
+        action="append",
+        choices=("gmail", "calendar", "sheets"),
+        help="Authorize only selected integrations; may be supplied more than once",
+    )
     args = parser.parse_args(argv)
-    token_path = authenticate_google(args.client_secrets, args.token_path)
+    scope_map = {
+        "gmail": GMAIL_READONLY_SCOPE,
+        "calendar": CALENDAR_EVENTS_SCOPE,
+        "sheets": SHEETS_SCOPE,
+    }
+    requested_scopes = (
+        [scope_map[name] for name in args.scope]
+        if args.scope
+        else list(GOOGLE_SCOPES)
+    )
+    token_path = authenticate_google(
+        args.client_secrets,
+        args.token_path,
+        scopes=requested_scopes,
+    )
     print(f"Google OAuth token saved to {token_path}")
     print("Authorized scopes:")
-    for scope in GOOGLE_SCOPES:
+    for scope in requested_scopes:
         print(f"- {scope}")
     print("Keep this token private; it is excluded from Git by the secrets/ ignore rule.")
     return 0

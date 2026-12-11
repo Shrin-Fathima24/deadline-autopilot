@@ -13,6 +13,8 @@ from app.config import Settings
 from app.db import Base, ensure_approval_payload_integrity, get_db
 from app.main import app
 from app.models import Action, Approval, ApprovalPayload, AuditEvent, Run
+from app.models import EmailProcessing, ReviewItem
+from audit.recorder import verify_audit_chain
 from safety.checkpoint import RateLimiter, checkpoint
 from tools.registry import build_registry
 
@@ -55,7 +57,15 @@ def approval_api(tmp_path, monkeypatch):
         dry_run=True,
         mock_mode=True,
         mock_data_dir=str(tmp_path),
-        agent_allowed_tools={"email_processor": ["send_notification"]},
+        spreadsheet_id="synthetic-review-sheet",
+        agent_allowed_tools={
+            "email_processor": [
+                "send_notification",
+                "create_calendar_event",
+                "append_sheet_row",
+                "mark_email_processed",
+            ]
+        },
         allowed_notification_recipients=["student@example.test"],
         approval_api_token=APPROVAL_TOKEN,
     )
@@ -190,3 +200,90 @@ def test_tampered_approval_payload_is_denied_and_run_is_resolved(approval_api):
         assert session.scalar(
             select(AuditEvent).where(AuditEvent.event_type == "approval.execution_denied")
         )
+
+
+def test_clarification_resubmission_uses_checkpoint_and_records_audit(approval_api):
+    client, factory, _, _, mock_data_dir = approval_api
+    with factory() as session:
+        processing = EmailProcessing(
+            idempotency_key="a" * 64,
+            status="needs_clarification",
+            category="needs_clarification",
+            title="CS 240 lab report",
+            course="CS 240",
+            priority="medium",
+            confidence=0.3,
+        )
+        session.add(processing)
+        session.flush()
+        review = ReviewItem(
+            processing_id=processing.id,
+            status="pending",
+            reason="The original date was ambiguous.",
+            redacted_content="CS 240 lab report deadline.",
+        )
+        session.add(review)
+        session.commit()
+        review_id = review.id
+
+    response = client.post(
+        f"/reviews/{review_id}/resubmit",
+        json={"corrected_at": "2027-01-20T14:30:00-05:00"},
+        headers={"X-Approval-Token": APPROVAL_TOKEN},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "resubmitted"
+    assert len(payload["actions"]) == 3
+    assert all(action["status"] == "executed" for action in payload["actions"])
+    calendar = json.loads((mock_data_dir / "calendar_events.json").read_text())
+    sheet = json.loads((mock_data_dir / "sheet_rows.json").read_text())
+    processed = json.loads((mock_data_dir / "processed_emails.json").read_text())
+    assert calendar[0]["start"] == "2027-01-20T14:30:00-05:00"
+    assert sheet[0]["values"][1] == "2027-01-20T14:30:00-05:00"
+    assert processed[0]["message_id"] == "a" * 64
+
+    with factory() as session:
+        review = session.get(ReviewItem, review_id)
+        processing = session.scalar(
+            select(EmailProcessing).where(
+                EmailProcessing.idempotency_key == "a" * 64
+            )
+        )
+        events = list(session.scalars(select(AuditEvent).order_by(AuditEvent.id)))
+        assert review is not None and review.status == "resubmitted"
+        assert processing is not None and processing.status == "completed"
+        assert processing.date == "2027-01-20T14:30:00-05:00"
+        assert verify_audit_chain(events)
+        assert any(event.event_type == "review.resubmitted" for event in events)
+        assert sum(
+            event.event_type == "tool.checkpoint"
+            and json.loads(event.details_json).get("run_id") == payload["run_id"]
+            for event in events
+        ) == 3
+
+    repeated = client.post(
+        f"/reviews/{review_id}/resubmit",
+        json={"corrected_at": "2027-01-20T14:30:00-05:00"},
+        headers={"X-Approval-Token": APPROVAL_TOKEN},
+    )
+    assert repeated.status_code == 409
+    assert len(json.loads((mock_data_dir / "calendar_events.json").read_text())) == 1
+
+
+def test_clarification_resubmission_requires_timezone_and_auth(approval_api):
+    client, _, _, _, _ = approval_api
+
+    missing_timezone = client.post(
+        "/reviews/1/resubmit",
+        json={"corrected_at": "2027-01-20T14:30:00"},
+        headers={"X-Approval-Token": APPROVAL_TOKEN},
+    )
+    unauthorized = client.post(
+        "/reviews/1/resubmit",
+        json={"corrected_at": "2027-01-20T14:30:00-05:00"},
+    )
+
+    assert missing_timezone.status_code == 422
+    assert unauthorized.status_code == 401

@@ -1,6 +1,6 @@
 """HTTP request and response schemas."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -9,3 +9,11 @@ class ApprovalDecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision_note: str = Field(default="", max_length=500)
+
+
+class ReviewResubmissionRequest(BaseModel):
+    """Human-corrected deadline date and time for a clarification item."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    corrected_at: AwareDatetime

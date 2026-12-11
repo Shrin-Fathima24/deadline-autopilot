@@ -13,7 +13,7 @@ flowchart LR
     Loop --> Shield["Injection shield"]
     Shield -->|safe| PII["PII redaction"]
     Shield -->|suspicious or blocked| Quarantine["SQLite quarantine"]
-    PII --> LLM["MockLLM / Anthropic / Gemini"]
+    PII -->     LLM["MockLLM / Gemini"]
     LLM --> Planner["Schema-validated planner"]
     Planner --> Gateway["checkpoint() gateway"]
     Gateway --> Policy["Permissions, risk, approval, rate limit"]
@@ -35,22 +35,25 @@ tool outcomes are visible in the dashboard and audit history.
 
 ## Quickstart (Windows, offline demo)
 
+Requires Python 3.11 or newer.
+
 ```powershell
-py -3.11 -m venv .venv
+py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 python -m pytest -q
-python scripts/evaluate.py
+python scripts/evaluate.py --provider mock --fixture-set all
 ```
 
-The evaluator uses only synthetic fixtures, MockLLM, temporary JSON tool
-outputs, and an isolated in-memory database. It writes its measured results to
-[`docs/evidence.md`](docs/evidence.md).
+The evaluator uses only synthetic fixtures, isolated SQLite, and temporary
+mock tool outputs. The mock provider works offline. Gemini evaluation sends
+only the synthetic fixture text to the Gemini API and requires `GEMINI_API_KEY`.
 
 For the API and dashboard demo, keep `DRY_RUN=true`, `MOCK_MODE=true`, and
 `LLM_PROVIDER=mock`. In `.env`, set a short poll interval and a synthetic
-notification recipient:
+notification recipient. `.env.example` supplies a synthetic spreadsheet ID so
+mock sheet actions pass the same input validation without accessing Google:
 
 ```dotenv
 POLL_INTERVAL_MINUTES=1
@@ -73,6 +76,12 @@ The embedded scheduler is intended for a single API worker. Approval buttons
 remain disabled until the same `APPROVAL_API_TOKEN` is configured for the API
 and dashboard. The mock mode prevents real calendar, sheet, or notification
 side effects.
+
+In mock mode, successful tool actions are written under `data/mock/`:
+`calendar_events.json` contains Calendar event payloads, `sheet_rows.json`
+contains appended row payloads, and `notifications.json` contains notifications
+after a human approves them. `processed_emails.json` records processed-email
+markers. These files are local demo evidence, not changes to a Google account.
 
 ## Safety design
 
@@ -196,6 +205,11 @@ messages are shown separately, with only redacted content displayed.
   executing the tool. A configured `APPROVAL_API_TOKEN` is required in the
   `X-Approval-Token` header for all approval endpoints. Keep this secret and
   serve the API over HTTPS.
+- Clarification items require a human-supplied corrected date **and time**.
+  The dashboard submits that choice through the token-protected FastAPI route;
+  Calendar, Sheet, and processed-marker actions still pass through
+  `checkpoint()`, with each attempt and the final resubmission recorded in the
+  hash-chained audit.
 - Pending execution arguments are stored separately from redacted action and
   audit records so an approved action can be reproduced. They are never
   returned by the pending-approval endpoint, and the payload is removed after
@@ -214,27 +228,46 @@ messages are shown separately, with only redacted content displayed.
   interval. The job allows only one active poll at a time and coalesces missed
   runs. Run the API as a single worker because each API process owns a scheduler.
 - Keep the API running, then launch the dashboard in another terminal with
-  `streamlit run dashboard/streamlit_app.py`. Its pages show Live Runs,
-  Approvals queue, Quarantined emails (including clarification items), Audit
-  timeline, and Metrics. Approval buttons send decisions to the FastAPI
-  approval endpoints using `API_BASE_URL` and `APPROVAL_API_TOKEN`; configure
-  the same token for the API and dashboard. Without a token, decisions are
-  disabled.
+  `streamlit run dashboard/streamlit_app.py`. Dark-themed sidebar navigation
+  leads to Overview (metrics, action and classification charts, recent runs),
+  Approvals queue, Quarantined emails, Audit timeline, and Metrics (including
+  the manual-time estimate versus recorded agent runtime). Approval buttons send
+  decisions to the FastAPI approval endpoints using `API_BASE_URL` and
+  `APPROVAL_API_TOKEN`; configure the same token for the API and dashboard.
+  Without a token, decisions are disabled.
 - Metrics are all-time database counts. Estimated time saved is explicitly a
   heuristic (`MINUTES_SAVED_PER_EMAIL`, default 5 minutes per terminally
   processed email). Action success rate is executed actions divided by
   completed action outcomes; pending approvals are excluded. The injection
   metric counts messages the shield classified as blocked.
 
+### Dashboard screenshots
+
+These screenshots show the dashboard using synthetic mock data.
+
+![Deadline Autopilot dashboard overview](docs/screenshots/dashboard.png)
+
+![Human approval queue](docs/screenshots/approvals.png)
+
+![Quarantined and ambiguous emails](docs/screenshots/quarantine.png)
+
 ## Phase 7: Evaluation evidence and CI
 
-- `data/ground_truth.json` declares the expected category and tool actions for
-  every synthetic email, including the duplicate, ambiguous date, and three
-  injection fixtures.
-- Run `python scripts/evaluate.py` to replay the inbox with deterministic
-  MockLLM and isolated mock outputs. The report compares deadline extraction
-  precision/recall, blocked injection attempts, correct pending approvals, and
-  per-email action sets. It writes to `docs/evidence.md`.
+- `data/ground_truth.json` declares the expected categories, actions, and
+  deadlines for the original 12 fixtures and the 10 harder fixtures, including
+  relative dates, multiple deadlines, forwarded/reply-chain messages,
+  mixed-language text, and hidden HTML injection attempts.
+- Run `python scripts/evaluate.py --provider mock --fixture-set all` for the
+  offline evaluation. Run `python scripts/evaluate.py --provider gemini
+  --fixture-set all` to evaluate Gemini with a configured API key. The default
+  `python scripts/evaluate.py` requests both providers and both fixture sets;
+  it fails clearly without `GEMINI_API_KEY` and writes no partial evidence.
+  Reports include provider/set-level deadline and date precision/recall,
+  injection blocks, approval requests, action-set checks, and measured runtime
+  alongside the declared manual-time estimate.
+- `docs/mock-run-audit-evidence.md` contains twelve separate, one-email synthetic
+  runs with PII-redacted audit timelines and verified hash chains. These are
+  mock-mode evidence, not live Google runs.
 - The time comparison assumes **5 minutes of manual reading, classification,
   recording, and routing per email**; agent time is measured locally and
   excludes setup and human approval waiting. This is a declared estimate, not
@@ -252,7 +285,7 @@ switch to mock mode if live credentials or permissions are invalid.
 
 1. In Google Cloud Console, select or create a project and enable the **Gmail
    API**, **Google Calendar API**, and **Google Sheets API**.
-2. Configure the OAuth consent screen. Add the three requested scopes:
+2. Configure the OAuth consent screen with the scopes you intend to use:
    - `https://www.googleapis.com/auth/gmail.readonly` — read inbox messages;
      no Gmail labels or message state are changed.
    - `https://www.googleapis.com/auth/calendar.events` — create calendar events.
@@ -266,13 +299,16 @@ switch to mock mode if live credentials or permissions are invalid.
 5. From the project root, run:
 
    ```powershell
-   python scripts/authenticate_google.py
+   python scripts/authenticate_google.py --scope calendar --scope sheets
    ```
 
-   A local browser window opens for consent. The script requests offline access
-   to preserve a refresh token and writes it atomically to
-   `secrets/google-token.json`, applying restrictive POSIX permissions where
-   supported. Protect the file with your operating-system account permissions.
+   The command above requests only Calendar and Sheets access for the live demo;
+   it does not request Gmail access. To authorize all three integrations for
+   inbox processing, omit the `--scope` arguments. A local browser window opens
+   for consent. The script requests offline access to preserve a refresh token
+   and writes it atomically to `secrets/google-token.json`, applying restrictive
+   POSIX permissions where supported. Protect the file with your operating-system
+   account permissions.
    To use different paths, set `GOOGLE_OAUTH_CLIENT_SECRETS_PATH` and
    `GOOGLE_OAUTH_TOKEN_PATH` or pass `--client-secrets` / `--token-path`.
    Re-run authorization after changing requested scopes. The application
@@ -304,25 +340,47 @@ To return to the offline fallback, set `MOCK_MODE=true` (or `DRY_RUN=true`).
 When either is enabled, sample emails and local JSON mock backends are used and
 no Google OAuth token is needed.
 
+### Run the one-time live demo
+
+After placing the Desktop OAuth client JSON at `secrets/client_secret.json` and
+completing the Calendar/Sheets consent flow above, run:
+
+```powershell
+python scripts/run_live_demo.py --confirm-live-actions
+```
+
+This explicit one-time command creates a spreadsheet named
+`Deadline Autopilot Demo (Synthetic)`, appends one clearly labeled fictional
+CS 210 row, and adds a 15-minute synthetic event to the `primary` calendar on
+January 15, 2027 at 5:00 PM Eastern. It does not read Gmail or send
+notifications. Each creation/write goes through `checkpoint()` and is recorded
+in a new `deadline_autopilot_live_demo_<timestamp>.db` audit database. The
+command prints the new spreadsheet URL and the Calendar result. Review and
+remove the synthetic event and sheet after recording the demo if you no longer
+need them.
+
 ## Three-minute demo video
 
-1. **0:00–0:25 — Problem and promise:** show the project title and explain
-   that Deadline Autopilot reads college notices, routes safe actions, and
-   pauses risky notifications for human approval.
-2. **0:25–0:50 — Reproducible proof:** run `python scripts/evaluate.py`; open
-   `docs/evidence.md` and point to deadline precision/recall, injection blocks,
-   approval counts, and the clearly labeled time-saving assumption.
-3. **0:50–1:20 — Live run:** open the dashboard's Live Runs page. Show the
-   sample deadline/event actions and the duplicate and ambiguous-date handling.
-4. **1:20–1:50 — Safety:** open Quarantined emails; show the three synthetic
-   injection messages held by the Shield and the clarification queue.
-5. **1:50–2:20 — Human control:** open Approvals queue, inspect the redacted
-   notification arguments, then approve or reject one synthetic notification.
-   Show that the decision goes through the API and mock tool backend.
-6. **2:20–2:45 — Accountability:** open Audit timeline for that run and show
-   the decision, tool result, and hash-chain verification.
-7. **2:45–3:00 — Impact:** finish on Metrics and summarize the offline-first
-   design, measured test evidence, and human control over risky actions.
+The concise submission write-up is in
+[docs/submission-writeup.md](docs/submission-writeup.md).
+
+1. **0:00–0:20 — Actions first:** show the dashboard, then
+   `data/mock/calendar_events.json` and `data/mock/sheet_rows.json`. Explain
+   that the agent classifies messages, extracts details, and records mock
+   Calendar/Sheets actions through the Checkpoint gateway.
+2. **0:20–0:40 — Overview:** show the metric cards and charts. State that the
+   counts are from synthetic mock data.
+3. **0:40–1:15 — Safety:** open Quarantined emails and show an injection
+   attempt, the Shield reason, and the redacted content. Ambiguous dates are
+   shown separately under Approvals queue → Needs clarification.
+4. **1:15–2:00 — Human control:** open Approvals queue, inspect a pending
+   notification and its reasoning, click Approve, then show its local mock
+   result. No real notification is sent in mock mode.
+5. **2:00–2:30 — Accountability:** open the run's Audit timeline and show the
+   action, approval decision, result, and hash-chain verification.
+6. **2:30–3:00 — Evidence and impact:** finish on Metrics, briefly mention
+   `docs/evidence.md` for the synthetic evaluation results, and explain the
+   time-saved assumption and the human approval boundary.
 
 ## Libraries
 

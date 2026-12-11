@@ -15,6 +15,7 @@ from tools.google_auth import (
     authenticate_google,
     load_google_credentials,
 )
+from tools.schemas import CreateSpreadsheetArgs
 
 
 def test_oauth_uses_only_the_required_google_scopes():
@@ -77,6 +78,43 @@ def test_google_clients_request_their_individual_scopes(tmp_path, monkeypatch):
     assert calls[-1] == (settings.google_oauth_token_path, [CALENDAR_EVENTS_SCOPE])
     assert backend._google_service("sheets", "v4", backend.SHEETS_SCOPE) == "service"
     assert calls[-1] == (settings.google_oauth_token_path, [SHEETS_SCOPE])
+
+
+def test_google_backend_creates_spreadsheet_with_requested_title(monkeypatch):
+    settings = Settings(_env_file=None, mock_mode=False, dry_run=False)
+    calls = {}
+
+    class Request:
+        @staticmethod
+        def execute():
+            return {
+                "spreadsheetId": "synthetic-spreadsheet-id",
+                "spreadsheetUrl": "https://docs.google.test/spreadsheets/d/synthetic-spreadsheet-id",
+                "properties": {"title": "Deadline Autopilot Demo (Synthetic)"},
+            }
+
+    class Spreadsheets:
+        def create(self, *, body):
+            calls["body"] = body
+            return Request()
+
+    class Service:
+        @staticmethod
+        def spreadsheets():
+            return Spreadsheets()
+
+    backend = GoogleToolBackend(settings)
+    monkeypatch.setattr(backend, "_google_service", lambda *args: Service())
+
+    result = backend.create_spreadsheet(
+        CreateSpreadsheetArgs(title="Deadline Autopilot Demo (Synthetic)")
+    )
+
+    assert calls["body"] == {
+        "properties": {"title": "Deadline Autopilot Demo (Synthetic)"}
+    }
+    assert result["spreadsheet_id"] == "synthetic-spreadsheet-id"
+    assert result["title"] == "Deadline Autopilot Demo (Synthetic)"
 
 
 def test_load_google_credentials_checks_scopes_before_constructing_credentials(
@@ -173,6 +211,44 @@ def test_authentication_flow_saves_scoped_refresh_token_atomically(tmp_path):
     assert calls["scopes"] == list(GOOGLE_SCOPES)
     assert calls["flow_options"]["access_type"] == "offline"
     assert calls["flow_options"]["prompt"] == "consent"
+
+
+def test_authentication_can_request_only_calendar_and_sheets_scopes(tmp_path):
+    client_secrets = tmp_path / "client-secret.json"
+    client_secrets.write_text("{}", encoding="utf-8")
+    token_path = tmp_path / "google-token.json"
+    requested_scopes = [CALENDAR_EVENTS_SCOPE, SHEETS_SCOPE]
+    calls = {}
+
+    class FakeCredentials:
+        refresh_token = "synthetic-refresh-token"
+        scopes = requested_scopes
+        granted_scopes = requested_scopes
+
+        @staticmethod
+        def to_json():
+            return json.dumps({"refresh_token": "synthetic-refresh-token"})
+
+    class FakeFlow:
+        @classmethod
+        def from_client_secrets_file(cls, path, scopes):
+            calls["scopes"] = scopes
+            return cls()
+
+        @staticmethod
+        def run_local_server(**kwargs):
+            return FakeCredentials()
+
+    authenticate_google(
+        client_secrets,
+        token_path,
+        scopes=requested_scopes,
+        flow_factory=FakeFlow,
+    )
+
+    saved = json.loads(token_path.read_text(encoding="utf-8"))
+    assert calls["scopes"] == requested_scopes
+    assert saved["scopes"] == requested_scopes
 
 
 def test_mock_mode_remains_the_default():

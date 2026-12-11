@@ -20,7 +20,7 @@ from app.db import Base, SessionLocal, ensure_audit_immutability
 from app.models import Action, Approval, DeadLetter, EmailProcessing, ReviewItem, Run
 from audit.recorder import record_event
 from llm.base import LLMAdapter
-from llm.mock_llm import MockLLM
+from llm.factory import build_llm_adapter
 from safety.checkpoint import RateLimiter, checkpoint
 from safety.pii import redact_for_log, redact_pii
 from tools.email_reader import EmailEnvelope, EmailReader, build_email_reader
@@ -527,13 +527,7 @@ def run_agent(
         settings.tool_rate_limit_window_seconds,
     )
     if llm is None:
-        if settings.llm_provider != "mock":
-            raise ValueError(f"LLM provider '{settings.llm_provider}' is not configured for the agent loop")
-        llm = MockLLM(
-            timezone_name=settings.email_timezone,
-            spreadsheet_id=settings.spreadsheet_id,
-            notification_recipient=settings.default_notification_recipient,
-        )
+        llm = build_llm_adapter(settings)
     email_reader = email_reader or build_email_reader(settings)
     owns_session = session is None
     db = session or SessionLocal()

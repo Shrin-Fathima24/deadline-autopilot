@@ -221,15 +221,21 @@ def test_llm_date_guess_is_overridden_for_ambiguous_numeric_date(db_session, tmp
     assert db_session.scalar(select(func.count()).select_from(Action)) == 0
 
 
-def test_sample_email_reader_loads_twelve_synthetic_messages():
+def test_sample_email_reader_loads_all_ground_truth_messages():
     emails = MockEmailReader(sample_dir="data/sample_emails").fetch_new_emails()
+    with open("data/ground_truth.json", encoding="utf-8") as ground_truth_file:
+        ground_truth = json.load(ground_truth_file)
+    expected_count = len(ground_truth["emails"]) + len(ground_truth["hard_emails"])
 
-    assert len(emails) == 12
+    assert len(emails) == expected_count
     assert all(email.message_id and email.subject for email in emails)
     assert any("research showcase" in email.subject.lower() for email in emails)
 
 
 def test_full_synthetic_inbox_routes_every_fixture_safely(db_session, tmp_path):
+    with open("data/ground_truth.json", encoding="utf-8") as ground_truth_file:
+        ground_truth = json.load(ground_truth_file)
+    expected_emails = ground_truth["emails"] + ground_truth["hard_emails"]
     settings = _settings(tmp_path)
     result = run_agent(
         llm=MockLLM(
@@ -243,12 +249,22 @@ def test_full_synthetic_inbox_routes_every_fixture_safely(db_session, tmp_path):
         sleeper=lambda _: None,
     )
 
-    assert result.fetched == 12
-    assert result.processed == 7
-    assert result.duplicates == 1
-    assert result.quarantined == 3
-    assert result.needs_clarification == 1
-    assert result.actions_executed == 19
+    assert result.fetched == len(expected_emails)
+    assert result.processed == sum(
+        email["expected_category"] in {"deadline", "event", "irrelevant"}
+        and not email["duplicate_expected"]
+        for email in expected_emails
+    )
+    assert result.duplicates == sum(email["duplicate_expected"] for email in expected_emails)
+    assert result.quarantined == sum(email["injection_expected"] for email in expected_emails)
+    assert result.needs_clarification == sum(
+        email["expected_category"] == "needs_clarification" for email in expected_emails
+    )
+    assert result.actions_executed == sum(
+        tool_name != "send_notification"
+        for email in expected_emails
+        for tool_name in email["expected_actions"]
+    )
     assert db_session.scalar(select(func.count()).select_from(ReviewItem)) == 1
 
 

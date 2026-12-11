@@ -42,6 +42,12 @@ class AppendSheetRowArgs(ToolArgs):
     values: list[str] = Field(min_length=1, max_length=100)
 
 
+class CreateSpreadsheetArgs(ToolArgs):
+    """A title for a new Google spreadsheet or local mock record."""
+
+    title: str = Field(min_length=1, max_length=100)
+
+
 class NotificationArgs(ToolArgs):
     """A notification delivered via Telegram or SMTP email."""
 

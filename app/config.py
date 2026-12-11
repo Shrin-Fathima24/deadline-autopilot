@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     notification_from_email: str | None = None
     anthropic_api_key: str | None = Field(default=None, repr=False)
     gemini_api_key: str | None = Field(default=None, repr=False)
+    gemini_model: str = "gemini-2.5-flash"
 
     @field_validator("approval_api_token", mode="before")
     @classmethod

@@ -69,6 +69,7 @@ def test_registry_has_typed_tools_and_processed_marker_uses_mock_json(db_session
     assert set(registry.names()) == {
         "create_calendar_event",
         "append_sheet_row",
+        "create_spreadsheet",
         "send_notification",
         "mark_email_processed",
     }
@@ -87,6 +88,29 @@ def test_registry_has_typed_tools_and_processed_marker_uses_mock_json(db_session
     stored = json.loads((tmp_path / "processed_emails.json").read_text(encoding="utf-8"))
     assert stored[0]["message_id"] == "<synthetic@example.test>"
     assert stored[0]["processed_at"]
+
+
+def test_spreadsheet_creation_is_checkpointed_and_mocked(db_session, tmp_path):
+    settings = _settings(tmp_path, {"demo_setup": ["create_spreadsheet"]})
+    result = checkpoint(
+        "demo_setup",
+        "create_spreadsheet",
+        {"title": "Deadline Autopilot Demo (Synthetic)"},
+        session=db_session,
+        settings=settings,
+        registry=build_registry(settings),
+        rate_limiter=RateLimiter(),
+    )
+
+    assert result["status"] == "executed"
+    created = json.loads((tmp_path / "spreadsheets.json").read_text(encoding="utf-8"))
+    assert created[0]["title"] == "Deadline Autopilot Demo (Synthetic)"
+    assert created[0]["spreadsheet_id"].startswith("mock-")
+    action = db_session.scalar(select(Action))
+    assert action is not None
+    assert action.tool_name == "create_spreadsheet"
+    assert action.status == "executed"
+    assert db_session.scalar(select(AuditEvent)) is not None
 
 
 def test_disallowed_tool_is_denied_and_never_executed(db_session, tmp_path):

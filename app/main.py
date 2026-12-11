@@ -16,12 +16,17 @@ from app.db import (
     ensure_audit_immutability,
     get_db,
 )
-from app.schemas import ApprovalDecisionRequest
+from app.schemas import ApprovalDecisionRequest, ReviewResubmissionRequest
 from safety.approvals import (
     ApprovalConflictError,
     ApprovalNotFoundError,
     decide_approval,
     list_pending_approvals,
+)
+from safety.reviews import (
+    ReviewConflictError,
+    ReviewNotFoundError,
+    resubmit_review,
 )
 from app.scheduler import create_inbox_scheduler
 
@@ -106,6 +111,33 @@ def reject_action(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ApprovalConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/reviews/{review_id}/resubmit")
+def resubmit_clarification(
+    review_id: int,
+    body: ReviewResubmissionRequest,
+    approval_token: str | None = Header(default=None, alias="X-Approval-Token"),
+    session: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Submit a corrected date and time through checkpoint-gated tools."""
+    _require_approval_token(approval_token)
+    try:
+        return resubmit_review(
+            session,
+            review_id,
+            body.corrected_at,
+            settings=get_settings(),
+        )
+    except ReviewNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ReviewConflictError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Clarification resubmission failed; inspect the audit timeline.",
+        ) from exc
 
 
 def _require_approval_token(provided: str | None) -> None:

@@ -12,6 +12,7 @@ from tools.backends import GoogleToolBackend, MockToolBackend
 from tools.schemas import (
     AppendSheetRowArgs,
     CalendarEventArgs,
+    CreateSpreadsheetArgs,
     MarkEmailProcessedArgs,
     NotificationArgs,
 )
@@ -25,7 +26,13 @@ class RiskLevel(StrEnum):
     HIGH = "high"
 
 
-ToolInput: TypeAlias = CalendarEventArgs | AppendSheetRowArgs | NotificationArgs | MarkEmailProcessedArgs
+ToolInput: TypeAlias = (
+    CalendarEventArgs
+    | AppendSheetRowArgs
+    | CreateSpreadsheetArgs
+    | NotificationArgs
+    | MarkEmailProcessedArgs
+)
 ToolImplementation: TypeAlias = Callable[[BaseModel], dict[str, object]]
 
 
@@ -77,6 +84,12 @@ def build_registry(settings: Settings | None = None) -> ToolRegistry:
                 AppendSheetRowArgs,
                 RiskLevel.MEDIUM,
                 backend.append_sheet_row,
+            ),
+            ToolDefinition(
+                "create_spreadsheet",
+                CreateSpreadsheetArgs,
+                RiskLevel.MEDIUM,
+                backend.create_spreadsheet,
             ),
             ToolDefinition(
                 "send_notification",

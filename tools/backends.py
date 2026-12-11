@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel
@@ -22,6 +23,7 @@ from tools.google_auth import (
 from tools.schemas import (
     AppendSheetRowArgs,
     CalendarEventArgs,
+    CreateSpreadsheetArgs,
     MarkEmailProcessedArgs,
     NotificationArgs,
 )
@@ -68,6 +70,15 @@ class MockToolBackend:
 
     def append_sheet_row(self, args: BaseModel) -> dict[str, object]:
         return self._append("sheet_rows.json", self._payload(args))
+
+    def create_spreadsheet(self, args: BaseModel) -> dict[str, object]:
+        title = CreateSpreadsheetArgs.model_validate(args.model_dump()).title
+        result = {
+            "spreadsheet_id": f"mock-{uuid4().hex}",
+            "title": title,
+        }
+        self._append("spreadsheets.json", result)
+        return result
 
     def send_notification(self, args: BaseModel) -> dict[str, object]:
         return self._append("notifications.json", self._payload(args))
@@ -134,6 +145,25 @@ class GoogleToolBackend:
             .execute()
         )
         return {"updated_range": result.get("updates", {}).get("updatedRange", "")}
+
+    def create_spreadsheet(self, args: BaseModel) -> dict[str, object]:
+        requested_title = CreateSpreadsheetArgs.model_validate(args.model_dump()).title
+        service = self._google_service("sheets", "v4", self.SHEETS_SCOPE)
+        created = (
+            service.spreadsheets()
+            .create(body={"properties": {"title": requested_title}})
+            .execute()
+        )
+        spreadsheet_id = created.get("spreadsheetId")
+        if not isinstance(spreadsheet_id, str) or not spreadsheet_id:
+            raise RuntimeError("Google Sheets did not return a spreadsheet ID")
+        properties = created.get("properties")
+        created_title = properties.get("title") if isinstance(properties, dict) else None
+        return {
+            "spreadsheet_id": spreadsheet_id,
+            "title": created_title if isinstance(created_title, str) else requested_title,
+            "url": created.get("spreadsheetUrl", ""),
+        }
 
     def send_notification(self, args: BaseModel) -> dict[str, object]:
         notification = NotificationArgs.model_validate(args.model_dump())

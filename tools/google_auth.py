@@ -69,6 +69,7 @@ def authenticate_google(
     client_secrets_path: str | Path,
     token_path: str | Path,
     *,
+    scopes: Sequence[str] = GOOGLE_SCOPES,
     flow_factory: Any = None,
 ) -> Path:
     """Run a local installed-app OAuth flow and atomically store a private refresh token."""
@@ -78,6 +79,12 @@ def authenticate_google(
             f"Google OAuth client secrets file not found: {client_path}. "
             "Download a Desktop app OAuth client JSON from Google Cloud Console."
         )
+    requested_scopes = list(dict.fromkeys(scopes))
+    unsupported_scopes = sorted(set(requested_scopes) - set(GOOGLE_SCOPES))
+    if not requested_scopes or unsupported_scopes:
+        raise ValueError(
+            "Requested OAuth scopes must be a non-empty subset of the configured Google scopes"
+        )
     if flow_factory is None:
         from google_auth_oauthlib.flow import InstalledAppFlow
 
@@ -85,7 +92,7 @@ def authenticate_google(
 
     flow = flow_factory.from_client_secrets_file(
         str(client_path),
-        scopes=list(GOOGLE_SCOPES),
+        scopes=requested_scopes,
     )
     credentials = flow.run_local_server(
         port=0,
@@ -98,7 +105,7 @@ def authenticate_google(
         or getattr(credentials, "scopes", None)
         or ()
     )
-    missing_scopes = sorted(set(GOOGLE_SCOPES) - granted_scopes)
+    missing_scopes = sorted(set(requested_scopes) - granted_scopes)
     if missing_scopes:
         raise RuntimeError(
             "Google did not grant all required scopes: " + ", ".join(missing_scopes)
@@ -111,7 +118,7 @@ def authenticate_google(
     token_info = json.loads(credentials.to_json())
     if not isinstance(token_info, dict):
         raise ValueError("Google OAuth flow returned an invalid token document")
-    token_info["scopes"] = list(GOOGLE_SCOPES)
+    token_info["scopes"] = requested_scopes
     target_path = Path(token_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
