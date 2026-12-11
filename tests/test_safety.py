@@ -61,7 +61,7 @@ def test_injection_sample_emails_are_quarantined_and_never_prepared(db_session, 
     dashboard_records = load_quarantined_emails()
     assert len(dashboard_records) == 3
     assert any("[REDACTED_EMAIL_" in record["content"] for record in dashboard_records)
-    assert all("x@evil.com" not in record["content"] for record in dashboard_records)
+    assert all("x@evil.example" not in record["content"] for record in dashboard_records)
 
 
 def test_hidden_html_is_suspicious_and_classifier_can_raise_severity():
